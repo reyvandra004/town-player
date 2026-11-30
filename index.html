@@ -64,6 +64,12 @@ const statusEl = $('status');
 })();
 const btnRec = $('btnRec'), btnPlay = $('btnPlay'), btnStop = $('btnStop'), btnDl = $('btnDl');
 let doc = null, projName = 'in-this-town', playing = false, raf = 0, t0 = 0, rec = null, chunks = [], wake = null;
+let mode = 'town', omTls = null, omEND = 0;
+const curEND = () => mode === 'om' ? omEND : doc.END;
+function curDraw(t) {
+  if (mode === 'om') { for (const tl of omTls) tl.totalTime(t); }
+  else doc.drawFrame(t);
+}
 const setStatus = s => statusEl.textContent = s;
 window.addEventListener('message', e => { if (e.data && e.data.tp === 'err') setStatus('Error dari project: ' + e.data.m); });
 
@@ -123,8 +129,22 @@ async function loadZip(file) {
     const st = dom.createElement('style');
     st.textContent = 'html,body{margin:0;width:100%;height:100%;background:#000}#c{width:100%!important;height:100%!important;display:block}';
     dom.head.appendChild(st);
+    // format huashu-motion (OM)? komposisi begituan butuh "engine" yang ngasih nilai variabel;
+    // di app ini engine-nya dipalsukan dari nilai default yang tertulis di file project-nya sendiri
+    const omAttr = dom.documentElement.getAttribute('data-composition-variables');
+    const isOM = !!(omAttr || dom.querySelector('script[src$="om.js"], script[src$="om-three.js"]'));
+    let omStub = '';
+    if (isOM) {
+      const defs = {};
+      try { for (const d of JSON.parse(omAttr || '[]')) if (d && d.id) defs[d.id] = d.default; } catch (e) {}
+      omStub = 'window.__omEngine={variables:function(){return ' + JSON.stringify(defs) + '}};'
+        + 'document.addEventListener("DOMContentLoaded",function(){var r=document.documentElement;'
+        + 'for(var k in ' + JSON.stringify(defs) + '){var v=' + JSON.stringify(defs) + '[k];if(typeof v==="string"&&v.charAt(0)==="#")r.style.setProperty("--"+k,v);}'
+        + 'function fit(){var f=document.querySelector("[data-composition-id]");if(!f)return;var w=+f.getAttribute("data-width")||1080,h=+f.getAttribute("data-height")||1920;var s=Math.min(innerWidth/w,innerHeight/h);f.style.position="absolute";f.style.left="50%";f.style.top="50%";f.style.transformOrigin="center";f.style.transform="translate(-50%,-50%) scale("+s+")";}'
+        + 'fit();addEventListener("resize",fit);addEventListener("load",fit);});';
+    }
     const shim = dom.createElement('script');
-    shim.textContent = 'window.__gate=true;const _raf=window.requestAnimationFrame.bind(window);window.requestAnimationFrame=function(cb){return window.__gate?0:_raf(cb)};'
+    shim.textContent = omStub + 'window.__gate=true;const _raf=window.requestAnimationFrame.bind(window);window.requestAnimationFrame=function(cb){return window.__gate?0:_raf(cb)};'
       + 'window.addEventListener("error",function(e){try{parent.postMessage({tp:"err",m:String(e.message||e.error)},"*")}catch(_){}});'
       // fallback WebGL: atribut bawaan project (antialias dll.) ditolak sebagian HP — coba ulang dengan atribut ringan, lalu tanpa atribut
       + 'const _gc=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(type,attrs){let ctx=_gc.call(this,type,attrs);'
@@ -138,9 +158,16 @@ async function loadZip(file) {
     $('frameWrap').style.display = 'block';
     setStatus('Memuat project…');
     await waitReady();
-    setStatus('Siap: "' + projName + '", durasi ' + doc.END + ' detik. Pencet Putar + Rekam.');
-    btnRec.disabled = !canRecord(); btnPlay.disabled = false;
-    if (!canRecord()) { btnRec.textContent = '⏺ Rekam gak didukung browser ini'; }
+    if (mode === 'om') {
+      setStatus('Siap: "' + projName + '", durasi ' + curEND() + ' detik. Ini format huashu-motion — teksnya layer DOM, jadi pakai ▶ Putar Saja + Screen Record HP ya.');
+      btnRec.disabled = true; btnRec.textContent = '⏺ Rekam: khusus format in-this-town';
+      btnPlay.disabled = false;
+    } else {
+      setStatus('Siap: "' + projName + '", durasi ' + curEND() + ' detik. Pencet Putar + Rekam.');
+      btnRec.disabled = !canRecord(); btnPlay.disabled = false;
+      btnRec.textContent = '⏺ Putar + Rekam';
+      if (!canRecord()) { btnRec.textContent = '⏺ Rekam gak didukung browser ini'; }
+    }
   } catch (err) { setStatus('Gagal: ' + err.message); }
 }
 function waitReady() {
@@ -150,12 +177,23 @@ function waitReady() {
       n++;
       try {
         const w = fr.contentWindow;
-        if (w && w.ready && typeof w.drawFrame === 'function') {
-          clearInterval(iv); doc = w;
-          w.ready.then(() => res(), () => res());
+        if (w) {
+          if (typeof w.drawFrame === 'function' && typeof w.END === 'number') {
+            clearInterval(iv); doc = w; mode = 'town';
+            if (w.ready && w.ready.then) w.ready.then(() => res(), () => res()); else res();
+            return;
+          }
+          const tls = w.__timelines && Object.values(w.__timelines);
+          if (tls && tls.length && tls.every(t => t && typeof t.totalTime === 'function' && (t.duration() || 0) > 0)) {
+            clearInterval(iv); doc = w; mode = 'om'; omTls = tls;
+            omEND = Math.max(...tls.map(t => t.duration() || 0));
+            if (w.document && w.document.fonts && w.document.fonts.ready) w.document.fonts.ready.then(() => setTimeout(res, 400));
+            else setTimeout(res, 400);
+            return;
+          }
         }
       } catch (e) {}
-      if (n > 400) { clearInterval(iv); rej(new Error('project gak siap-siap — window.ready/drawFrame gak muncul.')); }
+      if (n > 400) { clearInterval(iv); rej(new Error('format project belum didukung app ini (bukan format in-this-town, bukan juga huashu-motion).')); }
     }, 100);
   });
 }
@@ -192,9 +230,9 @@ async function start(record) {
   const loop = () => {
     if (!playing) return;
     const t = (performance.now() - t0) / 1000;
-    if (t >= doc.END) { stopPlay(); return; }
-    try { doc.drawFrame(t); } catch (e) { setStatus('Error pas memutar: ' + e.message); stopPlay(); return; }
-    setStatus((rec ? '● Merekam ' : '▶ Memutar ') + t.toFixed(0) + 's / ' + doc.END + 's — "' + projName + '"');
+    if (t >= curEND()) { stopPlay(); return; }
+    try { curDraw(t); } catch (e) { setStatus('Error pas memutar: ' + e.message); stopPlay(); return; }
+    setStatus((rec ? '● Merekam ' : '▶ Memutar ') + t.toFixed(0) + 's / ' + curEND() + 's — "' + projName + '"');
     raf = requestAnimationFrame(loop);
   };
   loop();
