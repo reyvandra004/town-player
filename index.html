@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Town Player — Putar Project Video dari ZIP (In This Town, huashu-motion, Remotion, lemo)</title>
+<title>Town Player — Putar Project Video dari ZIP (In This Town, huashu-motion, Remotion, lemo, explainer step)</title>
 <style>
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; background: #0b0e13; color: #f2f4f8; font-family: system-ui, sans-serif; }
@@ -27,7 +27,7 @@ button:disabled { opacity: 0.45; }
 </style></head><body>
 <div id="stage">
   <h1>🎬 Town Player</h1>
-  <p class="sub">Satu aplikasi buat semua project video: <b>In This Town</b>, <b>huashu-motion</b>, <b>Remotion</b>, dan <b>lemo</b>. Kasih file ZIP project-nya, videonya diputar langsung di HP ini. Gak perlu link baru tiap project.</p>
+  <p class="sub">Satu aplikasi buat semua project video: <b>In This Town</b>, <b>huashu-motion</b>, <b>Remotion</b>, <b>lemo</b>, dan <b>explainer step</b>. Kasih file ZIP project-nya, videonya diputar langsung di HP ini. Gak perlu link baru tiap project.</p>
   <label id="drop"><input type="file" id="zip" accept=".zip,application/zip" hidden><span id="dropTxt">📦 Pilih file ZIP project…</span></label>
   <div id="frameWrap"><iframe id="fr" allow="fullscreen" title="project"></iframe><div id="remStage"></div></div>
   <div id="status">Pilih ZIP dulu ya.</div>
@@ -39,7 +39,7 @@ button:disabled { opacity: 0.45; }
     <button id="btnStop">⏹ Berhenti</button>
     <a id="btnDl" class="btn" download="in-this-town.webm">⬇ Unduh Hasil Rekaman</a>
   </div>
-  <p class="tips">Butuh internet pas memutar (library dari CDN, sama kayak project aslinya). Format yang didukung: in-this-town (canvas #c, window.ready, drawFrame, END), huashu-motion (komposisi OM), Remotion (project React/TypeScript, di-compile di HP ini), dan lemo (window.READY, window.render, window.DUR — termasuk project yang impor /core/lib.js). Khusus Remotion: ada tombol Render Jadi MP4 buat unduh video beneran (fitur eksperimental dari Remotion, tergantung dukungan browser). Tips rekam: nyalakan mode Jangan Ganggu dulu.</p>
+  <p class="tips">Butuh internet pas memutar (library dari CDN, sama kayak project aslinya). Format yang didukung: in-this-town (canvas #c, window.ready, drawFrame, END), huashu-motion (komposisi OM), Remotion (project React/TypeScript, di-compile di HP ini), lemo (window.READY, window.render, window.DUR — termasuk project yang impor /core/lib.js), dan explainer step (file HTML nama apa aja, window.__ready, window.__frame, window.__frames). Khusus Remotion: ada tombol Render Jadi MP4 buat unduh video beneran (fitur eksperimental dari Remotion, tergantung dukungan browser). Tips rekam: nyalakan mode Jangan Ganggu dulu.</p>
 </div>
 <script>/*!
 
@@ -71,6 +71,7 @@ const statusEl = $('status');
 const btnRec = $('btnRec'), btnPlay = $('btnPlay'), btnStop = $('btnStop'), btnDl = $('btnDl');
 let doc = null, projName = 'in-this-town', playing = false, raf = 0, t0 = 0, rec = null, chunks = [], wake = null;
 let mode = 'town', omTls = null, omEND = 0, lemoLibUrl = null;
+let stepFps = 30, stepFrames = 0, stepTotal = 0, stepCur = 0;
 // Library bawaan buat project lemo yang impor '/core/lib.js' tapi file-nya gak ikut di ZIP
 // (di komputer pemilik project, file itu datang dari folder library lemo-opuscar).
 // Isinya fungsi math/easing standar; sudah dicek nempel ke still QA bawaan project contoh.
@@ -81,10 +82,15 @@ const LEMO_LIB = 'export const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));expo
   + 'export const hash=n=>{const s=Math.sin(n*127.1+311.7)*43758.5453;return s-Math.floor(s)};export const TAU=Math.PI*2;';
 let remZipFiles = null, remPrefix = '', remPkg = {}, remResolvedVer = null, remEsbuildReady = false;
 let remComps = [], remCurrent = null, remReactRoot = null, remReact = null, remReactDOM = null, remPlayer = null, remAbort = null;
-const curEND = () => mode === 'om' ? omEND : mode === 'lemo' ? doc.DUR : doc.END;
+const curEND = () => mode === 'om' ? omEND : mode === 'lemo' ? doc.DUR : mode === 'step' ? stepTotal : doc.END;
 function curDraw(t) {
   if (mode === 'om') { for (const tl of omTls) tl.totalTime(t); }
   else if (mode === 'lemo') doc.render(t);
+  else if (mode === 'step') {
+    const target = Math.min(Math.floor(t * stepFps), stepFrames - 1);
+    if (target < stepCur) { doc.__seek(target / stepFps); stepCur = target; }
+    while (stepCur < target) { doc.__frame(); stepCur++; }
+  }
   else doc.drawFrame(t);
 }
 function stageCanvas() {
@@ -115,10 +121,12 @@ async function loadZip(file) {
     const names = Object.keys(zip.files);
     let path = ['render/index.html', 'index.html'].find(p => zip.file(p))
       || names.find(p => /(^|\/)render\/index\.html$/i.test(p))
-      || names.find(p => /(^|\/)index\.html$/i.test(p));
+      || names.find(p => /(^|\/)index\.html$/i.test(p))
+      || names.filter(p => /\.html?$/i.test(p) && !zip.files[p].dir)
+          .sort((a, b) => (a.split('/').length - b.split('/').length) || (a.length - b.length))[0];
     if (!path) {
       if (await loadRemotion(zip, names)) return;
-      throw new Error('ZIP ini belum didukung: gak ada index.html (format in-this-town / huashu-motion / lemo), dan bukan project Remotion (package.json + remotion gak ketemu).');
+      throw new Error('ZIP ini belum didukung: gak ada file HTML sama sekali (format in-this-town / huashu-motion / lemo / explainer step), dan bukan project Remotion (package.json + remotion gak ketemu).');
     }
     const base = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : '';
     let html = await zip.file(path).async('string');
@@ -272,6 +280,10 @@ async function loadZip(file) {
       btnRec.disabled = !canRecord(); btnPlay.disabled = false;
       btnRec.textContent = '⏺ Putar + Rekam';
       if (!canRecord()) { btnRec.textContent = '⏺ Rekam gak didukung browser ini'; }
+    } else if (mode === 'step') {
+      setStatus('Siap: "' + projName + '", durasi ' + curEND() + ' detik. Ini format explainer step — teksnya layer DOM di atas canvas, jadi pakai ▶ Putar Saja + Screen Record HP ya.');
+      btnRec.disabled = true; btnRec.textContent = '⏺ Rekam: gak bisa buat format ini';
+      btnPlay.disabled = false;
     } else {
       setStatus('Siap: "' + projName + '", durasi ' + curEND() + ' detik. Pencet Putar + Rekam.');
       btnRec.disabled = !canRecord(); btnPlay.disabled = false;
@@ -301,6 +313,14 @@ function waitReady() {
             else setTimeout(res, 400);
             return;
           }
+          if (w.__ready === true && typeof w.__frame === 'function' && typeof w.__frames === 'number' && w.__frames > 0) {
+            clearInterval(iv); doc = w; mode = 'step';
+            stepFps = w.__fps || 30; stepFrames = w.__frames;
+            stepTotal = typeof w.__total === 'number' ? w.__total : w.__frames / stepFps;
+            stepCur = 0;
+            res();
+            return;
+          }
           if (w.READY === true && typeof w.render === 'function' && typeof w.DUR === 'number' && w.DUR > 0) {
             clearInterval(iv); doc = w; mode = 'lemo';
             // canvas lemo bisa ukuran berapa aja (mis. 1920x1080): pasang di tengah layar, muat sepenuhnya
@@ -319,7 +339,7 @@ function waitReady() {
           }
         }
       } catch (e) {}
-      if (n > 400) { clearInterval(iv); rej(new Error('format project belum didukung app ini (bukan in-this-town, bukan huashu-motion, bukan lemo).')); }
+      if (n > 400) { clearInterval(iv); rej(new Error('format project belum didukung app ini (bukan in-this-town, bukan huashu-motion, bukan lemo, bukan explainer step).')); }
     }, 100);
   });
 }
@@ -362,6 +382,7 @@ async function start(record) {
   btnDl.style.display = 'none';
   btnStop.style.display = 'block'; btnRec.disabled = true; btnPlay.disabled = true;
   playing = true; t0 = performance.now();
+  if (mode === 'step') { try { doc.__seek(0); } catch (e) {} stepCur = 0; }
   const loop = () => {
     if (!playing) return;
     const t = (performance.now() - t0) / 1000;
