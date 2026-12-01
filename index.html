@@ -31,7 +31,7 @@ button:disabled { opacity: 0.45; }
 .tips { font-size: 12px; color: #8b96a8; text-align: center; line-height: 1.55; max-width: 430px; }
 </style></head><body>
 <div id="stage">
-  <h1>🎬 Town Player <span style="font-size:12px;color:#8b96a8">v1.6</span></h1>
+  <h1>🎬 Town Player <span style="font-size:12px;color:#8b96a8">v1.7</span></h1>
   <p class="sub">Satu aplikasi buat semua project video: <b>In This Town</b>, <b>huashu-motion</b>, <b>Remotion</b>, <b>lemo</b>, dan <b>explainer step</b>. Kasih file ZIP project-nya, videonya diputar langsung di HP ini. Gak perlu link baru tiap project.</p>
   <label id="drop"><input type="file" id="zip" accept=".zip,application/zip" hidden><span id="dropTxt">📦 Pilih file ZIP project…</span></label>
   <div id="frameWrap"><iframe id="fr" allow="fullscreen" title="project"></iframe><div id="remStage"></div></div>
@@ -50,7 +50,7 @@ button:disabled { opacity: 0.45; }
     </div>
     <a id="btnDl" class="btn" download="in-this-town.webm">⬇ Unduh Hasil Rekaman</a>
   </div>
-  <p class="tips">Butuh internet pas memutar (library dari CDN, sama kayak project aslinya). Format yang didukung: in-this-town (canvas #c, window.ready, drawFrame, END), huashu-motion (komposisi OM), Remotion (project React/TypeScript, di-compile di HP ini), lemo (window.READY, window.render, window.DUR — termasuk project yang impor /core/lib.js), dan explainer step (file HTML nama apa aja, window.__ready, window.__frame, window.__frames). Khusus Remotion: ada tombol Render Jadi MP4 buat unduh video beneran (fitur eksperimental dari Remotion, tergantung dukungan browser). Tips rekam: nyalakan mode Jangan Ganggu dulu.</p>
+  <p class="tips">Butuh internet pas memutar (library dari CDN, sama kayak project aslinya). Format yang didukung: in-this-town (canvas #c, window.ready, drawFrame, END), huashu-motion (komposisi OM), Remotion (project React/TypeScript, di-compile di HP ini), lemo (window.READY, window.render, window.DUR — termasuk project yang impor /core/lib.js), explainer step (file HTML nama apa aja, window.__ready, window.__frame, window.__frames), dan renderFrame (window.renderFrame + window.CFG). Khusus Remotion: ada tombol Render Jadi MP4 buat unduh video beneran (fitur eksperimental dari Remotion, tergantung dukungan browser). Tips rekam: nyalakan mode Jangan Ganggu dulu.</p>
 </div>
 <script>/*!
 
@@ -95,10 +95,11 @@ const LEMO_LIB = 'export const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));expo
   + 'export const hash=n=>{const s=Math.sin(n*127.1+311.7)*43758.5453;return s-Math.floor(s)};export const TAU=Math.PI*2;';
 let remZipFiles = null, remPrefix = '', remPkg = {}, remResolvedVer = null, remEsbuildReady = false;
 let remComps = [], remCurrent = null, remReactRoot = null, remReact = null, remReactDOM = null, remPlayer = null, remAbort = null;
-const curEND = () => mode === 'om' ? omEND : mode === 'lemo' ? doc.DUR : mode === 'step' ? stepTotal : doc.END;
+const curEND = () => mode === 'om' ? omEND : mode === 'lemo' ? doc.DUR : mode === 'step' ? stepTotal : mode === 'cfg' ? doc.CFG.DUR : doc.END;
 function curDraw(t) {
   if (mode === 'om') { for (const tl of omTls) tl.totalTime(t); }
   else if (mode === 'lemo') doc.render(t);
+  else if (mode === 'cfg') doc.renderFrame(t);
   else if (mode === 'step') {
     const target = Math.min(Math.floor(t * stepFps), stepFrames - 1);
     if (target < stepCur) { doc.__seek(target / stepFps); stepCur = target; }
@@ -297,6 +298,10 @@ async function loadZip(file) {
       setStatus('Siap: "' + projName + '", durasi ' + curEND() + ' detik. Ini format explainer step — teksnya layer DOM di atas canvas, jadi pakai ▶ Putar Saja + Screen Record HP ya.');
       btnRec.disabled = true; btnRec.textContent = '⏺ Rekam: gak bisa buat format ini';
       btnPlay.disabled = false;
+    } else if (mode === 'cfg') {
+      setStatus('Siap: "' + projName + '", durasi ' + curEND() + ' detik. Ini format renderFrame — caption-nya canvas terpisah di atas gambar, jadi pakai ▶ Putar Saja + Screen Record HP ya.');
+      btnRec.disabled = true; btnRec.textContent = '⏺ Rekam: gak bisa buat format ini';
+      btnPlay.disabled = false;
     } else {
       setStatus('Siap: "' + projName + '", durasi ' + curEND() + ' detik. Pencet Putar + Rekam.');
       btnRec.disabled = !canRecord(); btnPlay.disabled = false;
@@ -326,6 +331,11 @@ function waitReady() {
             else setTimeout(res, 400);
             return;
           }
+          if (typeof w.renderFrame === 'function' && w.CFG && typeof w.CFG.DUR === 'number' && w.CFG.DUR > 0) {
+            clearInterval(iv); doc = w; mode = 'cfg';
+            res();
+            return;
+          }
           if (w.__ready === true && typeof w.__frame === 'function' && typeof w.__frames === 'number' && w.__frames > 0) {
             clearInterval(iv); doc = w; mode = 'step';
             stepFps = w.__fps || 30; stepFrames = w.__frames;
@@ -352,7 +362,7 @@ function waitReady() {
           }
         }
       } catch (e) {}
-      if (n > 400) { clearInterval(iv); rej(new Error('format project belum didukung app ini (bukan in-this-town, bukan huashu-motion, bukan lemo, bukan explainer step).')); }
+      if (n > 400) { clearInterval(iv); rej(new Error('format project belum didukung app ini (bukan in-this-town, bukan huashu-motion, bukan lemo, bukan explainer step, bukan renderFrame).')); }
     }, 100);
   });
 }
