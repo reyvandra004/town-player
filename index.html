@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Town Player — Putar Project Video dari ZIP (In This Town, huashu-motion, Remotion)</title>
+<title>Town Player — Putar Project Video dari ZIP (In This Town, huashu-motion, Remotion, lemo)</title>
 <style>
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; background: #0b0e13; color: #f2f4f8; font-family: system-ui, sans-serif; }
@@ -27,7 +27,7 @@ button:disabled { opacity: 0.45; }
 </style></head><body>
 <div id="stage">
   <h1>🎬 Town Player</h1>
-  <p class="sub">Satu aplikasi buat semua project video: <b>In This Town</b>, <b>huashu-motion</b>, dan <b>Remotion</b>. Kasih file ZIP project-nya, videonya diputar langsung di HP ini. Gak perlu link baru tiap project.</p>
+  <p class="sub">Satu aplikasi buat semua project video: <b>In This Town</b>, <b>huashu-motion</b>, <b>Remotion</b>, dan <b>lemo</b>. Kasih file ZIP project-nya, videonya diputar langsung di HP ini. Gak perlu link baru tiap project.</p>
   <label id="drop"><input type="file" id="zip" accept=".zip,application/zip" hidden><span id="dropTxt">📦 Pilih file ZIP project…</span></label>
   <div id="frameWrap"><iframe id="fr" allow="fullscreen" title="project"></iframe><div id="remStage"></div></div>
   <div id="status">Pilih ZIP dulu ya.</div>
@@ -39,7 +39,7 @@ button:disabled { opacity: 0.45; }
     <button id="btnStop">⏹ Berhenti</button>
     <a id="btnDl" class="btn" download="in-this-town.webm">⬇ Unduh Hasil Rekaman</a>
   </div>
-  <p class="tips">Butuh internet pas memutar (library dari CDN, sama kayak project aslinya). Format yang didukung: in-this-town (canvas #c, window.ready, drawFrame, END), huashu-motion (komposisi OM), dan Remotion (project React/TypeScript, di-compile di HP ini). Khusus Remotion: ada tombol Render Jadi MP4 buat unduh video beneran (fitur eksperimental dari Remotion, tergantung dukungan browser). Tips rekam: nyalakan mode Jangan Ganggu dulu.</p>
+  <p class="tips">Butuh internet pas memutar (library dari CDN, sama kayak project aslinya). Format yang didukung: in-this-town (canvas #c, window.ready, drawFrame, END), huashu-motion (komposisi OM), Remotion (project React/TypeScript, di-compile di HP ini), dan lemo (window.READY, window.render, window.DUR — termasuk project yang impor /core/lib.js). Khusus Remotion: ada tombol Render Jadi MP4 buat unduh video beneran (fitur eksperimental dari Remotion, tergantung dukungan browser). Tips rekam: nyalakan mode Jangan Ganggu dulu.</p>
 </div>
 <script>/*!
 
@@ -70,13 +70,33 @@ const statusEl = $('status');
 })();
 const btnRec = $('btnRec'), btnPlay = $('btnPlay'), btnStop = $('btnStop'), btnDl = $('btnDl');
 let doc = null, projName = 'in-this-town', playing = false, raf = 0, t0 = 0, rec = null, chunks = [], wake = null;
-let mode = 'town', omTls = null, omEND = 0;
+let mode = 'town', omTls = null, omEND = 0, lemoLibUrl = null;
+// Library bawaan buat project lemo yang impor '/core/lib.js' tapi file-nya gak ikut di ZIP
+// (di komputer pemilik project, file itu datang dari folder library lemo-opuscar).
+// Isinya fungsi math/easing standar; sudah dicek nempel ke still QA bawaan project contoh.
+const LEMO_LIB = 'export const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));export const lerp=(a,b,t)=>a+(b-a)*t;'
+  + 'export const seg=(x,a,b)=>clamp((x-a)/(b-a));export const ss=x=>{x=clamp(x);return x*x*(3-2*x)};'
+  + 'export const eo=x=>{x=clamp(x);return 1-Math.pow(1-x,3)};export const ei=x=>{x=clamp(x);return x*x*x};'
+  + 'export const eio=x=>{x=clamp(x);return x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2};'
+  + 'export const hash=n=>{const s=Math.sin(n*127.1+311.7)*43758.5453;return s-Math.floor(s)};export const TAU=Math.PI*2;';
 let remZipFiles = null, remPrefix = '', remPkg = {}, remResolvedVer = null, remEsbuildReady = false;
 let remComps = [], remCurrent = null, remReactRoot = null, remReact = null, remReactDOM = null, remPlayer = null, remAbort = null;
-const curEND = () => mode === 'om' ? omEND : doc.END;
+const curEND = () => mode === 'om' ? omEND : mode === 'lemo' ? doc.DUR : doc.END;
 function curDraw(t) {
   if (mode === 'om') { for (const tl of omTls) tl.totalTime(t); }
+  else if (mode === 'lemo') doc.render(t);
   else doc.drawFrame(t);
+}
+function stageCanvas() {
+  try {
+    if (mode === 'town') return doc.document.getElementById('c');
+    if (mode === 'lemo') {
+      let cv = null, best = -1;
+      doc.document.querySelectorAll('canvas').forEach(c2 => { const a = c2.width * c2.height; if (a > best) { best = a; cv = c2; } });
+      return cv;
+    }
+  } catch (e) {}
+  return null;
 }
 const setStatus = s => statusEl.textContent = s;
 window.addEventListener('message', e => { if (e.data && e.data.tp === 'err') setStatus('Error dari project: ' + e.data.m); });
@@ -98,7 +118,7 @@ async function loadZip(file) {
       || names.find(p => /(^|\/)index\.html$/i.test(p));
     if (!path) {
       if (await loadRemotion(zip, names)) return;
-      throw new Error('ZIP ini belum didukung: gak ada index.html (format in-this-town / huashu-motion), dan bukan project Remotion (package.json + remotion gak ketemu).');
+      throw new Error('ZIP ini belum didukung: gak ada index.html (format in-this-town / huashu-motion / lemo), dan bukan project Remotion (package.json + remotion gak ketemu).');
     }
     const base = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : '';
     let html = await zip.file(path).async('string');
@@ -114,29 +134,102 @@ async function loadZip(file) {
     const MIME = { js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', json: 'application/json',
       png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
       ttf: 'font/ttf', woff: 'font/woff', woff2: 'font/woff2', mp3: 'audio/mpeg', wav: 'audio/wav' };
-    const zipUrl = async name => {
-      const zf = zip.file(base + name.replace(/^\.\//, ''));
-      if (!zf) return null;
-      const raw = await zf.async('blob'), ext = (name.split('.').pop() || '').toLowerCase();
-      return URL.createObjectURL(new Blob([raw], { type: MIME[ext] || raw.type || '' }));
+    // peta file project: path relatif ke folder index.html DAN path lengkap dari root ZIP,
+    // dua-duanya menunjuk ke nama entry zip yang sama.
+    const fileMap = new Map();
+    for (const n of names) {
+      if (zip.files[n].dir) continue;
+      fileMap.set(n, n);
+      if (base && n.startsWith(base)) fileMap.set(n.slice(base.length), n);
+    }
+    const blobCache = new Map();
+    const blobFor = async key => {
+      const entry = fileMap.get(key);
+      if (!entry) return null;
+      if (blobCache.has(entry)) return blobCache.get(entry);
+      const raw = await zip.file(entry).async('blob'), ext = (entry.split('.').pop() || '').toLowerCase();
+      const u = URL.createObjectURL(new Blob([raw], { type: MIME[ext] || raw.type || '' }));
+      blobCache.set(entry, u);
+      return u;
+    };
+    const normJoin = (dir, ref) => {
+      const out = [];
+      for (const s of (dir + ref).split('/')) { if (!s || s === '.') continue; if (s === '..') out.pop(); else out.push(s); }
+      return out.join('/');
+    };
+    // kandidat kunci fileMap buat sebuah referensi: mutlak (/x) = dari root project/root ZIP,
+    // relatif = dari folder file yang nyebut
+    const candidates = (ref, fromDirRel) => ref.startsWith('/')
+      ? [ref.slice(1), base + ref.slice(1)]
+      : [normJoin(fromDirRel, ref), base + normJoin(fromDirRel, ref)];
+    const findKey = (ref, fromDirRel) => candidates(ref, fromDirRel).find(k => fileMap.has(k)) || null;
+    // file JS: specifier import di dalamnya ditulis ulang jadi blob URL (rekursif),
+    // karena module di blob URL gak bisa resolve path relatif/mutlak sendiri.
+    // '/core/lib.js' yang hilang dari ZIP diganti library bawaan app (LEMO_LIB).
+    const jsCache = new Map(), jsBusy = new Set();
+    const jsBlobFor = async entry => {
+      if (jsCache.has(entry)) return jsCache.get(entry);
+      if (jsBusy.has(entry)) return null;
+      jsBusy.add(entry);
+      let text = await zip.file(entry).async('string');
+      const dirFull = entry.includes('/') ? entry.slice(0, entry.lastIndexOf('/') + 1) : '';
+      const dirRel = base && dirFull.startsWith(base) ? dirFull.slice(base.length) : dirFull;
+      const specs = new Set();
+      const re = /(?:import\s+(?:[^'";]*?\s+from\s+)?|export\s+[^'";]*?\s+from\s+|import\s*\(\s*)['"]([^'"]+)['"]/g;
+      let m; while ((m = re.exec(text))) specs.add(m[1]);
+      for (const spec of specs) {
+        if (/^(https?:|data:|blob:)/.test(spec)) continue;
+        const key = findKey(spec, dirRel);
+        let u = null;
+        if (key) {
+          const e2 = fileMap.get(key);
+          u = /\.m?js$/i.test(e2) ? await jsBlobFor(e2) : await blobFor(key);
+        } else if (/(^|\/)core\/lib\.js$/.test(spec)) {
+          if (!lemoLibUrl) lemoLibUrl = URL.createObjectURL(new Blob([LEMO_LIB], { type: 'text/javascript' }));
+          u = lemoLibUrl;
+        }
+        if (u) text = text.split("'" + spec + "'").join("'" + u + "'").split('"' + spec + '"').join('"' + u + '"');
+      }
+      const u = URL.createObjectURL(new Blob([text], { type: 'text/javascript' }));
+      jsCache.set(entry, u); jsBusy.delete(entry);
+      return u;
+    };
+    const urlForRef = async (ref, isScript) => {
+      const key = findKey(ref, '');
+      if (!key) return null;
+      const entry = fileMap.get(key);
+      return isScript && /\.m?js$/i.test(entry) ? jsBlobFor(entry) : blobFor(key);
     };
     for (const el of dom.querySelectorAll('script[src], link[href], img[src]')) {
       const attr = el.tagName === 'LINK' ? 'href' : 'src', v = el.getAttribute(attr);
-      if (!v || /^(https?:|data:|blob:|\/)/.test(v)) continue;
-      const u = await zipUrl(v);
+      if (!v || /^(https?:|data:|blob:)/.test(v)) continue;
+      const u = await urlForRef(v, el.tagName === 'SCRIPT');
       if (u) el.setAttribute(attr, u);
     }
-    // url(...) relatif di dalam <style> (mis. @font-face font lokal project) ikut jadi blob URL
+    // url(...) di dalam <style> (mis. @font-face font lokal project) ikut jadi blob URL
     for (const stEl of dom.querySelectorAll('style')) {
       const css = stEl.textContent, refs = [...css.matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/g)];
       let out = css;
       for (const m of refs) {
-        if (/^(https?:|data:|blob:|\/)/.test(m[1])) continue;
-        const u = await zipUrl(m[1]);
+        if (/^(https?:|data:|blob:)/.test(m[1])) continue;
+        const u = await urlForRef(m[1], false);
         if (u) out = out.split(m[0]).join('url("' + u + '")');
       }
       stEl.textContent = out;
     }
+    // peta path -> blob buat shim runtime di dalam iframe (fetch + img.src relatif pas jalan)
+    const shimMap = {};
+    for (const [key, entry] of fileMap) {
+      if (key !== entry && base && entry.startsWith(base) && key !== entry.slice(base.length)) continue;
+      if (/\.m?js$/i.test(entry)) continue;
+      const u = await blobFor(key);
+      if (u) shimMap[key] = u;
+    }
+    const urlShim = 'window.__tpMap=' + JSON.stringify(shimMap) + ';'
+      + 'window.__tpNorm=function(u){try{u=String(u);if(/^(https?:|data:|blob:)/.test(u))return null;var p=u.split("#")[0].split("?")[0];try{p=decodeURIComponent(p)}catch(e){}p=p.replace(/^\\/+/, "").replace(/^\\.\\//, "");if(window.__tpMap[p])return window.__tpMap[p];for(var k in window.__tpMap){if(k.endsWith("/" + p))return window.__tpMap[k];}return null;}catch(e){return null}};'
+      + 'var _tpFetch=window.fetch.bind(window);window.fetch=function(input,init){try{var u=typeof input==="string"?input:(input&&input.url);var b=u&&window.__tpNorm(u);if(b)return _tpFetch(b,init);}catch(e){}return _tpFetch(input,init);};'
+      + '["HTMLImageElement","HTMLMediaElement","HTMLSourceElement"].forEach(function(nm){var P=window[nm]&&window[nm].prototype;if(!P)return;var d=Object.getOwnPropertyDescriptor(P,"src");if(!d||!d.set)return;Object.defineProperty(P,"src",{configurable:true,enumerable:d.enumerable,get:d.get,set:function(v){var b=window.__tpNorm(v);d.set.call(this,b||v);}});});'
+      + 'var _tpSA=Element.prototype.setAttribute;Element.prototype.setAttribute=function(n,v){if((n==="src"||n==="href")&&/^(IMG|SOURCE|VIDEO|AUDIO)$/.test(this.tagName)){var b=window.__tpNorm(v);if(b)v=b;}return _tpSA.call(this,n,v);};';
     // canvas selalu pas di frame + gerbang rAF: loop preview bawaan project dimatikan, player yang pegang kendali
     const st = dom.createElement('style');
     st.textContent = 'html,body{margin:0;width:100%;height:100%;background:#000}#c{width:100%!important;height:100%!important;display:block}';
@@ -156,7 +249,7 @@ async function loadZip(file) {
         + 'fit();addEventListener("resize",fit);addEventListener("load",fit);});';
     }
     const shim = dom.createElement('script');
-    shim.textContent = omStub + 'window.__gate=true;const _raf=window.requestAnimationFrame.bind(window);window.requestAnimationFrame=function(cb){return window.__gate?0:_raf(cb)};'
+    shim.textContent = omStub + urlShim + 'window.__gate=true;const _raf=window.requestAnimationFrame.bind(window);window.requestAnimationFrame=function(cb){return window.__gate?0:_raf(cb)};'
       + 'window.addEventListener("error",function(e){try{parent.postMessage({tp:"err",m:String(e.message||e.error)},"*")}catch(_){}});'
       // fallback WebGL: atribut bawaan project (antialias dll.) ditolak sebagian HP — coba ulang dengan atribut ringan, lalu tanpa atribut
       + 'const _gc=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(type,attrs){let ctx=_gc.call(this,type,attrs);'
@@ -174,6 +267,11 @@ async function loadZip(file) {
       setStatus('Siap: "' + projName + '", durasi ' + curEND() + ' detik. Ini format huashu-motion — teksnya layer DOM, jadi pakai ▶ Putar Saja + Screen Record HP ya.');
       btnRec.disabled = true; btnRec.textContent = '⏺ Rekam: khusus format in-this-town';
       btnPlay.disabled = false;
+    } else if (mode === 'lemo') {
+      setStatus('Siap: "' + projName + '", durasi ' + curEND() + ' detik. Ini format lemo (render per frame) — Pencet Putar + Rekam.');
+      btnRec.disabled = !canRecord(); btnPlay.disabled = false;
+      btnRec.textContent = '⏺ Putar + Rekam';
+      if (!canRecord()) { btnRec.textContent = '⏺ Rekam gak didukung browser ini'; }
     } else {
       setStatus('Siap: "' + projName + '", durasi ' + curEND() + ' detik. Pencet Putar + Rekam.');
       btnRec.disabled = !canRecord(); btnPlay.disabled = false;
@@ -203,14 +301,30 @@ function waitReady() {
             else setTimeout(res, 400);
             return;
           }
+          if (w.READY === true && typeof w.render === 'function' && typeof w.DUR === 'number' && w.DUR > 0) {
+            clearInterval(iv); doc = w; mode = 'lemo';
+            // canvas lemo bisa ukuran berapa aja (mis. 1920x1080): pasang di tengah layar, muat sepenuhnya
+            try {
+              let cv = null, best = -1;
+              w.document.querySelectorAll('canvas').forEach(c2 => { const a = c2.width * c2.height; if (a > best) { best = a; cv = c2; } });
+              if (cv) {
+                cv.style.position = 'absolute'; cv.style.left = '50%'; cv.style.top = '50%';
+                cv.style.transform = 'translate(-50%,-50%)';
+                cv.style.width = '100vw'; cv.style.height = 'calc(100vw * ' + cv.height + ' / ' + cv.width + ')';
+                cv.style.maxHeight = '100vh'; cv.style.maxWidth = 'calc(100vh * ' + cv.width + ' / ' + cv.height + ')';
+              }
+            } catch (e) {}
+            res();
+            return;
+          }
         }
       } catch (e) {}
-      if (n > 400) { clearInterval(iv); rej(new Error('format project belum didukung app ini (bukan format in-this-town, bukan juga huashu-motion).')); }
+      if (n > 400) { clearInterval(iv); rej(new Error('format project belum didukung app ini (bukan in-this-town, bukan huashu-motion, bukan lemo).')); }
     }, 100);
   });
 }
 function canRecord() {
-  try { const c = doc && doc.document.getElementById('c'); return !!(c && c.captureStream && window.MediaRecorder); }
+  try { const c = doc && stageCanvas(); return !!(c && c.captureStream && window.MediaRecorder); }
   catch (e) { return false; }
 }
 function pickMime() {
@@ -233,7 +347,7 @@ async function start(record) {
   try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
   chunks = []; rec = null;
   if (record && canRecord()) {
-    const c = doc.document.getElementById('c');
+    const c = stageCanvas();
     rec = new MediaRecorder(c.captureStream(30), { mimeType: pickMime() || undefined, videoBitsPerSecond: 14000000 });
     rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
     rec.onstop = () => {
