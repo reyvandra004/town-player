@@ -31,7 +31,7 @@ button:disabled { opacity: 0.45; }
 .tips { font-size: 12px; color: #8b96a8; text-align: center; line-height: 1.55; max-width: 430px; }
 </style></head><body>
 <div id="stage">
-  <h1>🎬 Town Player <span style="font-size:12px;color:#8b96a8">v1.7</span></h1>
+  <h1>🎬 Town Player <span style="font-size:12px;color:#8b96a8">v1.8</span></h1>
   <p class="sub">Satu aplikasi buat semua project video: <b>In This Town</b>, <b>huashu-motion</b>, <b>Remotion</b>, <b>lemo</b>, dan <b>explainer step</b>. Kasih file ZIP project-nya, videonya diputar langsung di HP ini. Gak perlu link baru tiap project.</p>
   <label id="drop"><input type="file" id="zip" accept=".zip,application/zip" hidden><span id="dropTxt">📦 Pilih file ZIP project…</span></label>
   <div id="frameWrap"><iframe id="fr" allow="fullscreen" title="project"></iframe><div id="remStage"></div></div>
@@ -489,6 +489,28 @@ async function remVersion() {
   return remResolvedVer;
 }
 function remReactVer() { return remBaseVersion(remPkg.react, '18.3.1'); }
+function remDepsFor(name) {
+  // esm.sh bikin build per paket dikunci sama PEER deps yang relevan buat
+  // paket itu sendiri. Kalau deps yang gw kasih kelebihan, build-nya beda
+  // instance sama yang dipakai internal paket lain (Player / @remotion/three)
+  // -> React context Remotion/R3F pecah dua dan hook gagal baca context.
+  // Jadi deps per paket = persis peer set-nya paket itu.
+  const R = 'react@' + remReactVer(), RD = 'react-dom@' + remReactVer();
+  const REM = remResolvedVer ? 'remotion@' + remResolvedVer : null;
+  const pv = n => { const v = remPkg[n] ? remBaseVersion(remPkg[n], null) : null; return v ? n + '@' + v : null; };
+  const join = arr => { const a = arr.filter(Boolean); return a.length ? '?deps=' + a.join(',') : ''; };
+  switch (name) {
+    case 'remotion': return join([R, RD]);
+    case '@remotion/player':
+    case '@remotion/web-renderer': return join([R, RD, REM]);
+    case '@remotion/three': return join([R, RD, REM, pv('three'), pv('@react-three/fiber')]);
+    case '@react-three/fiber': return join([R, RD, pv('three')]);
+    case '@react-three/postprocessing': return join([R, RD, pv('@react-three/fiber'), pv('postprocessing'), pv('three')]);
+    case 'postprocessing': return join([pv('three')]);
+    case 'three': return '';
+    default: return join([R, RD]);
+  }
+}
 function remEsmUrl(spec) {
   let name, sub = '';
   if (spec.startsWith('@')) { const p = spec.split('/'); name = p.slice(0, 2).join('/'); sub = p.slice(2).join('/'); }
@@ -497,9 +519,8 @@ function remEsmUrl(spec) {
   if (name === 'react' || name === 'react-dom') ver = remReactVer();
   else if (name === 'remotion' || name.startsWith('@remotion/')) ver = remResolvedVer || '4.0.0';
   else if (remPkg[name]) ver = remBaseVersion(remPkg[name], null);
-  const deps = '?deps=react@' + remReactVer() + ',react-dom@' + remReactVer();
   const isReact = name === 'react' || name === 'react-dom';
-  return 'https://esm.sh/' + name + (ver ? '@' + ver : '') + (sub ? '/' + sub : '') + (isReact ? '' : deps);
+  return 'https://esm.sh/' + name + (ver ? '@' + ver : '') + (sub ? '/' + sub : '') + (isReact ? '' : remDepsFor(name));
 }
 function remDirOf(p) { const i = p.lastIndexOf('/'); return i < 0 ? '' : p.slice(0, i); }
 function remJoin(dir, rel) {
@@ -530,6 +551,13 @@ function remFindRootFile() {
     if (remZipFiles.has(remPrefix + cand)) return remPrefix + cand;
   return null;
 }
+function remWrapSource() {
+  const url = remEsmUrl('remotion');
+  return 'export * from ' + JSON.stringify(url) + ';\n' +
+    'import * as __real from ' + JSON.stringify(url) + ';\n' +
+    'export const getInputProps = () => (window.__tpInputProps || {});\n' +
+    'export const staticFile = (f) => { const m = window.__tpStaticFiles; if (m && Object.prototype.hasOwnProperty.call(m, f)) return m[f]; return __real.staticFile(f); };\n';
+}
 function remZipPlugin() {
   return { name: 'zip-fs', setup(build) {
     build.onResolve({ filter: /.*/ }, args => remZipFiles.has(args.path) ? { path: args.path, namespace: 'zip' } : undefined);
@@ -541,7 +569,12 @@ function remZipPlugin() {
       if (!r) return { errors: [{ text: 'File tidak ketemu di dalam zip: ' + args.path + ' (diimpor dari ' + args.importer + ')' }] };
       return { path: r, namespace: 'zip' };
     });
-    build.onResolve({ filter: /^[^./]/ }, args => ({ path: remEsmUrl(args.path), external: true }));
+    build.onResolve({ filter: /^[^./]/ }, args => {
+      if (/^https?:\/\//.test(args.path)) return { path: args.path, external: true };
+      if (args.path === 'remotion') return { path: 'remotion-wrap', namespace: 'tpwrap' };
+      return { path: remEsmUrl(args.path), external: true };
+    });
+    build.onLoad({ filter: /.*/, namespace: 'tpwrap' }, () => ({ contents: remWrapSource(), loader: 'js' }));
     build.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export default "";', loader: 'js' }));
     build.onLoad({ filter: /.*/, namespace: 'zip' }, args => {
       const data = remZipFiles.get(args.path);
@@ -585,6 +618,20 @@ async function loadRemotion(zip, names) {
     if (!entry || entry.dir) continue;
     remZipFiles.set(name, await entry.async('uint8array'));
   }
+  // File di folder public/ project disajikan sebagai blob URL, biar staticFile()
+  // di kode project nemu asetnya (model 3D, audio, gambar) pas diputar di sini.
+  if (window.__tpStaticFiles) { for (const u of Object.values(window.__tpStaticFiles)) { try { URL.revokeObjectURL(u); } catch (e) {} } }
+  const REM_MIME = { glb: 'model/gltf-binary', gltf: 'model/gltf+json', wav: 'audio/wav', mp3: 'audio/mpeg', ogg: 'audio/ogg', mp4: 'video/mp4', webm: 'video/webm', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', svg: 'image/svg+xml', json: 'application/json', bin: 'application/octet-stream' };
+  const statics = {};
+  const pubPre = prefix + 'public/';
+  for (const [name, data] of remZipFiles) {
+    if (!name.startsWith(pubPre)) continue;
+    const key = name.slice(pubPre.length);
+    const ext = key.split('.').pop().toLowerCase();
+    statics[key] = URL.createObjectURL(new Blob([data], { type: REM_MIME[ext] || 'application/octet-stream' }));
+  }
+  window.__tpStaticFiles = statics;
+  window.__tpInputProps = {};
   mode = 'remotion';
   $('frameWrap').style.display = 'block';
   fr.style.display = 'none';
@@ -640,6 +687,7 @@ async function remCompileAndMount() {
 }
 function remMount(props) {
   remCurrent = props;
+  window.__tpInputProps = props.defaultProps || {};
   if (remReactRoot) { try { remReactRoot.unmount(); } catch (e) {} remReactRoot = null; }
   const stage = $('remStage');
   stage.innerHTML = '';
